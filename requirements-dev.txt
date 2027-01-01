@@ -1,0 +1,4 @@
+# Test-only dependencies for FuzzGate property tests.
+# Product code stays stdlib-only (see README).
+pytest==9.2.0
+hypothesis==6.179.0
