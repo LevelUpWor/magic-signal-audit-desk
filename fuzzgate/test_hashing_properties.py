@@ -43,3 +43,32 @@ def test_canonical_dumps_json_round_trips(payload):
     decoded = json.loads(encoded)
     assert decoded == payload
     assert ms.canonical_dumps(decoded) == encoded
+
+
+@given(_json_value)
+def test_sha256_canonical_is_deterministic_hex(payload):
+    """Hashing the same payload twice yields the same 64-character lowercase hex digest."""
+    first = ms.sha256_canonical(payload)
+    second = ms.sha256_canonical(payload)
+    assert first == second
+    assert len(first) == 64
+    assert all(ch in "0123456789abcdef" for ch in first)
+
+
+@given(_json_value)
+def test_sha256_canonical_matches_hashlib_of_dump(payload):
+    """sha256_canonical is SHA-256 of the UTF-8 canonical dump."""
+    import hashlib
+
+    digest = hashlib.sha256(ms.canonical_dumps(payload).encode("utf-8")).hexdigest()
+    assert ms.sha256_canonical(payload) == digest
+
+
+@given(_json_value)
+def test_canonical_dumps_is_compact_ascii_json(payload):
+    """Frozen hashing uses compact separators and ASCII escapes."""
+    encoded = ms.canonical_dumps(payload)
+    assert encoded == json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
+    encoded.encode("ascii")

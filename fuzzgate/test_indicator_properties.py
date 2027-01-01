@@ -36,3 +36,62 @@ def test_rsi_values_are_none_or_bounded(closes, period):
     for sample in defined:
         assert math.isfinite(sample)
         assert 0.0 <= sample <= 100.0
+
+
+@given(
+    st.lists(_finite, min_size=0, max_size=40),
+    st.integers(min_value=1, max_value=16),
+)
+def test_ema_length_and_warmup(values, period):
+    """EMA output length matches the input; values before the first full window are None."""
+    out = ms.ema(values, period)
+    assert len(out) == len(values)
+    if len(values) < period:
+        assert out == [None] * len(values)
+        return
+    assert out[: period - 1] == [None] * (period - 1)
+    for sample in out[period - 1 :]:
+        assert sample is not None
+        assert math.isfinite(sample)
+
+
+@given(
+    st.floats(allow_nan=False, allow_infinity=False, min_value=-1e5, max_value=1e5),
+    st.lists(
+        st.floats(allow_nan=False, allow_infinity=False, min_value=0.01, max_value=10.0),
+        min_size=16,
+        max_size=32,
+    ),
+    st.integers(min_value=2, max_value=10),
+)
+def test_rsi_of_strictly_rising_closes_is_100(start, deltas, period):
+    """A strictly rising close series has zero average loss, so defined RSI is 100."""
+    closes = [start]
+    for delta in deltas:
+        closes.append(closes[-1] + delta)
+    out = ms.rsi_wilder(closes, period)
+    defined = [v for v in out if v is not None]
+    assert defined
+    for sample in defined:
+        assert sample == 100.0
+
+
+@given(
+    st.floats(allow_nan=False, allow_infinity=False, min_value=-1e5, max_value=1e5),
+    st.lists(
+        st.floats(allow_nan=False, allow_infinity=False, min_value=0.01, max_value=10.0),
+        min_size=16,
+        max_size=32,
+    ),
+    st.integers(min_value=2, max_value=10),
+)
+def test_rsi_of_strictly_falling_closes_is_0(start, deltas, period):
+    """A strictly falling close series has zero average gain, so defined RSI is 0."""
+    closes = [start]
+    for delta in deltas:
+        closes.append(closes[-1] - delta)
+    out = ms.rsi_wilder(closes, period)
+    defined = [v for v in out if v is not None]
+    assert defined
+    for sample in defined:
+        assert sample == 0.0
