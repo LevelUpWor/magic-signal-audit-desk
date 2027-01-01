@@ -1,0 +1,96 @@
+name: FuzzGate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  fuzzgate:
+    name: fuzzgate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and fuzzer
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run property tests
+        id: fuzz
+        continue-on-error: true
+        env:
+          HYPOTHESIS_PROFILE: fuzzgate
+          FUZZGATE_CRASH_DIR: fuzzgate-crashes
+        run: python fuzzgate/run_fuzzgate.py
+
+      - name: Upload crash artifacts
+        if: steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzzgate-crashes
+          path: fuzzgate-crashes/
+          if-no-files-found: warn
+
+      - name: Comment and label pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create "fuzzgate:pass" --force --color "0E8A16" --description "FuzzGate property tests passed"
+
+          if [ -f fuzzgate-crashes/summary.json ]; then
+            SUMMARY_JSON=$(cat fuzzgate-crashes/summary.json)
+          else
+            SUMMARY_JSON='[]'
+          fi
+
+          if [ "$FUZZ_OUTCOME" = "success" ]; then
+            STATUS="pass"
+            LABEL_ACTION="add"
+          else
+            STATUS="fail"
+            LABEL_ACTION="remove"
+          fi
+
+          BODY=$(printf '%s\n' \
+            '<!-- fuzzgate-summary -->' \
+            "## FuzzGate ${STATUS}" \
+            '' \
+            "Property-based fuzzing finished with **${STATUS}**." \
+            '' \
+            '```json' \
+            "${SUMMARY_JSON}" \
+            '```')
+
+          EXISTING=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --jq '.[] | select(.body | contains("<!-- fuzzgate-summary -->")) | .id' | head -n 1)
+          if [ -n "${EXISTING}" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING}" -f body="$BODY"
+          else
+            gh pr comment "$PR_NUMBER" --body "$BODY"
+          fi
+
+          if [ "$LABEL_ACTION" = "add" ]; then
+            gh pr edit "$PR_NUMBER" --add-label "fuzzgate:pass"
+          else
+            gh pr edit "$PR_NUMBER" --remove-label "fuzzgate:pass" || true
+          fi
+
+      - name: Fail job when properties failed
+        if: steps.fuzz.outcome != 'success'
+        run: exit 1
